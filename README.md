@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero-final.png" alt="iCopy — every copy, one shortcut away" width="820">
+  <img src="assets/hero.png" alt="iCopy — every copy, one shortcut away" width="820">
 </p>
 
 <h1 align="center">iCopy</h1>
@@ -62,13 +62,13 @@ Copy anything, anywhere. Press **⌘⇧V** and it's all there — searchable, pi
 
 ## Install
 
-**Homebrew** *(after the first tagged release)*:
+**Homebrew**:
 
 ```bash
-brew install --cask icopy   # cask definition lives in Casks/icopy.rb
+brew install --cask codewithinferno/tap/icopy
 ```
 
-**Download**: grab `iCopy.zip` from [Releases](../../releases) and drop `iCopy.app` into `/Applications`.
+**Download**: grab `iCopy.zip` from [Releases](../../releases) and drop `iCopy.app` into `/Applications`. Builds aren't notarized yet — on first launch, right-click `iCopy.app` → **Open**.
 
 **Build from source** — requires macOS 26 (Tahoe) and Xcode 26:
 
