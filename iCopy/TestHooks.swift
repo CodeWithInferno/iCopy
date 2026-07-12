@@ -20,16 +20,81 @@ extension AppDelegate {
             DispatchQueue.main.async {
                 guard let self, let index = Int(note.object as? String ?? ""),
                       self.store.items.indices.contains(index) else { return }
-                self.store.copyToPasteboard(self.store.items[index])
+                let item = self.store.items[index]
+                self.store.pasteboardWrite(item, format: PasteEngine.choose(item: item, destBundleID: nil, force: .none))
             }
         }
 
         // Exercises the exact row-click path, including activation + synthetic ⌘V.
+        // Object: "<index>" or "<index> plain" / "<index> rich" for force modifiers.
         center.addObserver(forName: .init(prefix + "paste"), object: nil, queue: .main) { [weak self] note in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let parts = (note.object as? String ?? "").split(separator: " ")
+                guard let first = parts.first, let index = Int(first),
+                      self.store.items.indices.contains(index) else { return }
+                let force: PasteForce = parts.count > 1 ? (parts[1] == "plain" ? .plain : parts[1] == "rich" ? .rich : .none) : .none
+                self.copyAndDismiss(self.store.items[index], force: force)
+            }
+        }
+
+        // Pure decision probe: object "<index>|<destBundleID>" → appends result to dump file path.
+        center.addObserver(forName: .init(prefix + "decide"), object: nil, queue: .main) { [weak self] note in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let parts = (note.object as? String ?? "").split(separator: "|", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let index = Int(parts[0]),
+                      self.store.items.indices.contains(index) else { return }
+                let format = PasteEngine.choose(item: self.store.items[index], destBundleID: parts[1], force: .none)
+                Self.appendTestResult(["decide": "\(parts[1])=\(format.rawValue)"])
+            }
+        }
+
+        // Classifier probe: object "<text>|<sourceBundleID>|<level>".
+        center.addObserver(forName: .init(prefix + "classify"), object: nil, queue: .main) { note in
+            DispatchQueue.main.async {
+                let parts = (note.object as? String ?? "").split(separator: "|", maxSplits: 2).map(String.init)
+                guard parts.count == 3 else { return }
+                let level = SecretDetection(rawValue: parts[2]) ?? .normal
+                let result = SecretClassifier.classify(text: parts[0], sourceBundleID: parts[1].isEmpty ? nil : parts[1], level: level)
+                Self.appendTestResult(["classify": result.map { "\($0.label)|soft=\($0.isSoft)" } ?? "none"])
+            }
+        }
+
+        // Keychain ACL probe for an item index: proves the payload demands user presence.
+        center.addObserver(forName: .init(prefix + "aclcheck"), object: nil, queue: .main) { [weak self] note in
+            DispatchQueue.main.async {
+                guard let self, let index = Int(note.object as? String ?? ""),
+                      self.store.items.indices.contains(index),
+                      let account = self.store.items[index].keychainAccount else {
+                    Self.appendTestResult(["aclcheck": "no-account"])
+                    return
+                }
+                let keychain = self.store.keychain
+                Task.detached {
+                    let gated = keychain.requiresUserPresence(account: account)
+                    Self.appendTestResult(["aclcheck": gated ? "user-presence-required" : "NOT-GATED"])
+                }
+            }
+        }
+
+        center.addObserver(forName: .init(prefix + "keychain"), object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let keychain = self?.store.keychain else { return }
+                Task.detached {
+                    Self.appendTestResult([
+                        "keychain": keychain.selfTest(),
+                        "vaultAvailable": String(keychain.isVaultAvailable),
+                    ])
+                }
+            }
+        }
+
+        center.addObserver(forName: .init(prefix + "marksecret"), object: nil, queue: .main) { [weak self] note in
             DispatchQueue.main.async {
                 guard let self, let index = Int(note.object as? String ?? ""),
                       self.store.items.indices.contains(index) else { return }
-                self.copyAndDismiss(self.store.items[index])
+                self.store.markSecret(self.store.items[index])
             }
         }
 
@@ -93,32 +158,74 @@ extension AppDelegate {
             let pinned: Bool
             let hasImageFile: Bool
             let source: String?
+            let secret: Bool
+            let stub: Bool
+            let hasBlob: Bool
+            let hasRTF: Bool
+            let hasHTML: Bool
+            let singleLine: Bool
+            let code: Bool
+            let structured: Bool
+            let byteCount: Int?
+            let expiresIn: Double?
+        }
+        struct Outcome: Encodable {
+            let outcome: String
+            let detail: String
         }
         struct State: Encodable {
             let axTrusted: Bool
             let autoPaste: Bool
             let hotkeyRegistered: Bool
+            let perAppFormats: [String: String]
             let items: [Row]
+            let outcomes: [Outcome]
         }
+        let now = Date.now
         let rows = store.items.map {
             Row(
                 kind: $0.kind.rawValue,
                 preview: String($0.text.prefix(80)),
                 pinned: $0.isPinned,
                 hasImageFile: $0.imageFileName != nil,
-                source: $0.sourceBundleID
+                source: $0.sourceBundleID,
+                secret: $0.secret,
+                stub: $0.stub,
+                hasBlob: $0.blobFileName != nil,
+                hasRTF: $0.rtfFileName != nil,
+                hasHTML: $0.htmlFileName != nil,
+                singleLine: $0.singleLine,
+                code: $0.codeLike,
+                structured: $0.structured,
+                byteCount: $0.byteCount,
+                expiresIn: $0.expiresAt.map { $0.timeIntervalSince(now) }
             )
         }
         let state = State(
             axTrusted: AXIsProcessTrusted(),
             autoPaste: UserDefaults.standard.bool(forKey: SettingsKeys.autoPaste),
             hotkeyRegistered: HotKeyCenter.shared.isRegistered,
-            items: rows
+            perAppFormats: (UserDefaults.standard.dictionary(forKey: SettingsKeys.perAppPasteFormat) as? [String: String]) ?? [:],
+            items: rows,
+            outcomes: store.outcomes.prefix(15).map { Outcome(outcome: $0.outcome.rawValue, detail: $0.detail) }
         )
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("icopy-state.json")
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    nonisolated static func appendTestResult(_ payload: [String: String]) {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("icopy-test-results.jsonl")
+        guard let data = try? JSONEncoder().encode(payload),
+              let line = String(data: data, encoding: .utf8) else { return }
+        let handle = (try? FileHandle(forWritingTo: url)) ?? {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            return try? FileHandle(forWritingTo: url)
+        }()
+        handle?.seekToEndOfFile()
+        handle?.write(Data((line + "\n").utf8))
+        try? handle?.close()
     }
 
     private func seedDemoContent() {

@@ -33,7 +33,8 @@ enum HistoryFilter: String, CaseIterable, Identifiable {
 
 struct HistoryView: View {
     @ObservedObject var store: ClipboardStore
-    let onCopy: (ClipboardItem) -> Void
+    @ObservedObject var context: SessionContext
+    let onCopy: (ClipboardItem, PasteForce) -> Void
     let onDismiss: () -> Void
     let onOpenSettings: () -> Void
 
@@ -46,6 +47,7 @@ struct HistoryView: View {
 
     private var filtered: [ClipboardItem] {
         store.items.filter { item in
+            // Secret bodies never reach the index, so search only sees their labels.
             filter.matches(item) && (query.isEmpty || item.text.localizedCaseInsensitiveContains(query))
         }
     }
@@ -53,6 +55,7 @@ struct HistoryView: View {
     private var pinned: [ClipboardItem] { filtered.filter(\.isPinned) }
     private var recent: [ClipboardItem] { filtered.filter { !$0.isPinned } }
     private var flat: [ClipboardItem] { pinned + recent }
+    private var selectedItem: ClipboardItem? { flat.first { $0.id == selectedID } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -89,7 +92,7 @@ struct HistoryView: View {
             Button("Clear Everything", role: .destructive) { store.clear(keepPinned: false) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes stored clips and their images from this Mac.")
+            Text("This deletes stored clips, their images, and vaulted secrets from this Mac.")
         }
     }
 
@@ -105,11 +108,7 @@ struct HistoryView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .focused($searchFocused)
-                    .onKeyPress(.downArrow) { moveSelection(1); return .handled }
-                    .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
-                    .onKeyPress(.return) { copySelected(); return .handled }
-                    .onKeyPress(.escape) { onDismiss(); return .handled }
-                    .onKeyPress(phases: .down) { handleCommandKeys($0) }
+                    .onKeyPress(phases: [.down, .repeat]) { handleKey($0) }
                 if !query.isEmpty {
                     Button {
                         query = ""
@@ -163,16 +162,16 @@ struct HistoryView: View {
     private var list: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
+                TimelineView(.periodic(from: .now, by: 30)) { timelineContext in
                     LazyVStack(spacing: 2) {
                         if !pinned.isEmpty {
                             sectionHeader("Pinned")
-                            rows(pinned, now: context.date)
+                            rows(pinned, now: timelineContext.date)
                             if !recent.isEmpty {
                                 sectionHeader("Recent")
                             }
                         }
-                        rows(recent, now: context.date)
+                        rows(recent, now: timelineContext.date)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -195,15 +194,25 @@ struct HistoryView: View {
                 isSelected: selectedID == item.id,
                 now: now,
                 storage: store.storage,
-                onCopy: { onCopy(item) },
+                onCopy: { onCopy(item, clickForce()) },
                 onPin: { store.togglePin(item) },
-                onDelete: { store.delete(item) }
+                onDelete: { store.delete(item) },
+                onMarkSecret: { store.markSecret(item) },
+                onMarkNotSecret: { store.markNotSecret(item) }
             )
             .id(item.id)
             .onHover { hovering in
                 if hovering { selectedID = item.id }
             }
         }
+    }
+
+    /// ⌘-click forces plain, ⌥-click forces rich (§3.5D).
+    private func clickForce() -> PasteForce {
+        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        if flags.contains(.command) { return .plain }
+        if flags.contains(.option) { return .rich }
+        return .none
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -227,7 +236,7 @@ struct HistoryView: View {
                 ContentUnavailableView {
                     Label("No Clips Yet", systemImage: "clipboard")
                 } description: {
-                    Text("Anything you copy will show up here.\nPress ⌘⇧V from any app to open iCopy.")
+                    Text("⌘⇧V opens iCopy anywhere.\n⏎ pastes. A lock means secret.")
                 }
             } else {
                 ContentUnavailableView.search
@@ -244,9 +253,10 @@ struct HistoryView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.orange)
                 } else {
-                    Text(countLabel)
+                    Text(footerHint)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Button {
@@ -274,12 +284,60 @@ struct HistoryView: View {
         .padding(.vertical, 9)
     }
 
-    private var countLabel: String {
-        let count = store.items.count
-        return count == 1 ? "1 clip" : "\(count) clips"
+    /// Live paste hint: what ⏎ will do, where (§3.5D).
+    private var footerHint: String {
+        guard let item = selectedItem else {
+            let count = store.items.count
+            return count == 1 ? "1 clip" : "\(count) clips"
+        }
+        if item.stub { return "Not stored — copy it again" }
+        if item.secret { return "⏎ Touch ID, then paste" }
+        guard let destName = context.destinationName else {
+            let count = store.items.count
+            return "\(count) clips"
+        }
+        let format = PasteEngine.choose(item: item, destBundleID: context.destinationBundleID, force: .none)
+        if item.kind == .text, item.hasRich {
+            return "⏎ \(format.rawValue.capitalized) → \(destName) · ⌘⏎ plain · ⌥⏎ rich"
+        }
+        return "⏎ Paste → \(destName)"
     }
 
     // MARK: - Keyboard
+
+    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        switch press.key {
+        case .downArrow:
+            moveSelection(1)
+            return .handled
+        case .upArrow:
+            moveSelection(-1)
+            return .handled
+        case .escape:
+            if press.phase == .down { onDismiss() }
+            return .handled
+        case .return:
+            guard press.phase == .down, let item = selectedItem else { return .ignored }
+            if press.modifiers.contains(.command) {
+                onCopy(item, .plain)
+            } else if press.modifiers.contains(.option) {
+                onCopy(item, .rich)
+            } else {
+                onCopy(item, .none)
+            }
+            return .handled
+        case .delete where press.modifiers.contains(.command):
+            guard press.phase == .down, let item = selectedItem else { return .ignored }
+            store.delete(item)
+            return .handled
+        case "p" where press.modifiers.contains(.command):
+            guard press.phase == .down, let item = selectedItem else { return .ignored }
+            store.togglePin(item)
+            return .handled
+        default:
+            return .ignored
+        }
+    }
 
     private func moveSelection(_ delta: Int) {
         let items = flat
@@ -293,26 +351,5 @@ struct HistoryView: View {
         let next = min(max(index + delta, 0), items.count - 1)
         selectedID = items[next].id
         scrollTarget = selectedID
-    }
-
-    private func copySelected() {
-        if let item = flat.first(where: { $0.id == selectedID }) {
-            onCopy(item)
-        }
-    }
-
-    private func handleCommandKeys(_ press: KeyPress) -> KeyPress.Result {
-        guard press.modifiers.contains(.command),
-              let item = flat.first(where: { $0.id == selectedID }) else { return .ignored }
-        switch press.key {
-        case .delete:
-            store.delete(item)
-            return .handled
-        case "p":
-            store.togglePin(item)
-            return .handled
-        default:
-            return .ignored
-        }
     }
 }

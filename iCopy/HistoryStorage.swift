@@ -22,6 +22,7 @@ nonisolated final class HistoryStorage: @unchecked Sendable {
     let rootDirectory: URL
     let imagesDirectory: URL
     let dataDirectory: URL
+    let blobsDirectory: URL
     let historyURL: URL
 
     private let thumbnailCache = NSCache<NSString, NSImage>()
@@ -34,10 +35,12 @@ nonisolated final class HistoryStorage: @unchecked Sendable {
         rootDirectory = appSupport.appendingPathComponent("iCopy", isDirectory: true)
         imagesDirectory = rootDirectory.appendingPathComponent("Images", isDirectory: true)
         dataDirectory = rootDirectory.appendingPathComponent("Data", isDirectory: true)
+        blobsDirectory = rootDirectory.appendingPathComponent("Blobs", isDirectory: true)
         historyURL = rootDirectory.appendingPathComponent("history.json")
 
         try? fm.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
         try? fm.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: blobsDirectory, withIntermediateDirectories: true)
 
         thumbnailCache.countLimit = 100
     }
@@ -163,6 +166,37 @@ nonisolated final class HistoryStorage: @unchecked Sendable {
         try? Data(contentsOf: dataDirectory.appendingPathComponent(fileName))
     }
 
+    func writeHTML(_ data: Data, id: UUID) -> String? {
+        let name = "\(id.uuidString).html"
+        do {
+            try data.write(to: dataDirectory.appendingPathComponent(name), options: .atomic)
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    func htmlData(named fileName: String) -> Data? {
+        try? Data(contentsOf: dataDirectory.appendingPathComponent(fileName))
+    }
+
+    // MARK: - Large text blobs
+
+    func writeBlob(_ data: Data, id: UUID) -> String? {
+        let name = "\(id.uuidString).txt"
+        do {
+            try data.write(to: blobsDirectory.appendingPathComponent(name), options: .atomic)
+            return name
+        } catch {
+            log.error("Failed to write blob: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    func blobData(named fileName: String) -> Data? {
+        try? Data(contentsOf: blobsDirectory.appendingPathComponent(fileName))
+    }
+
     // MARK: - Deletion & cleanup
 
     func deleteAssets(of item: ClipboardItem) {
@@ -177,6 +211,12 @@ nonisolated final class HistoryStorage: @unchecked Sendable {
         if let name = item.rtfFileName {
             try? fm.removeItem(at: dataDirectory.appendingPathComponent(name))
         }
+        if let name = item.htmlFileName {
+            try? fm.removeItem(at: dataDirectory.appendingPathComponent(name))
+        }
+        if let name = item.blobFileName {
+            try? fm.removeItem(at: blobsDirectory.appendingPathComponent(name))
+        }
     }
 
     /// Removes files no longer referenced by any history item (e.g. after a crash
@@ -188,8 +228,10 @@ nonisolated final class HistoryStorage: @unchecked Sendable {
             if let n = item.imageFileName { valid.insert(n) }
             if let n = item.thumbFileName { valid.insert(n) }
             if let n = item.rtfFileName { valid.insert(n) }
+            if let n = item.htmlFileName { valid.insert(n) }
+            if let n = item.blobFileName { valid.insert(n) }
         }
-        for directory in [imagesDirectory, dataDirectory] {
+        for directory in [imagesDirectory, dataDirectory, blobsDirectory] {
             guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { continue }
             for url in files where !valid.contains(url.lastPathComponent) {
                 try? fm.removeItem(at: url)

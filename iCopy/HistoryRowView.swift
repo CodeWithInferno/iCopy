@@ -13,6 +13,8 @@ struct HistoryRow: View {
     let onCopy: () -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
+    var onMarkSecret: (() -> Void)?
+    var onMarkNotSecret: (() -> Void)?
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -71,6 +73,14 @@ struct HistoryRow: View {
             Text(timeLabel)
             Text("·")
             Text(item.detailText)
+            if item.secret, let expires = item.expiresAt, expires > now {
+                Text("·")
+                HStack(spacing: 2) {
+                    Image(systemName: "timer")
+                    Text(timerInterval: now...expires, countsDown: true)
+                }
+                .foregroundStyle(.orange)
+            }
         }
         .font(.system(size: 10.5))
         .foregroundStyle(.tertiary)
@@ -86,12 +96,7 @@ struct HistoryRow: View {
 
     @ViewBuilder
     private var artwork: some View {
-        switch item.kind {
-        case .image:
-            ThumbnailView(fileName: item.thumbFileName, storage: storage)
-        case .file:
-            FileIconView(path: item.fileURLs?.first)
-        case .text, .link:
+        if item.secret || item.stub {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(item.tint.opacity(0.13))
@@ -100,12 +105,30 @@ struct HistoryRow: View {
                     .foregroundStyle(item.tint)
             }
             .frame(width: 30, height: 30)
+        } else {
+            switch item.kind {
+            case .image:
+                ThumbnailView(fileName: item.thumbFileName, storage: storage)
+            case .file:
+                FileIconView(path: item.fileURLs?.first)
+            case .text, .link:
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(item.tint.opacity(0.13))
+                    Image(systemName: item.iconName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(item.tint)
+                }
+                .frame(width: 30, height: 30)
+            }
         }
     }
 
     @ViewBuilder
     private var contextItems: some View {
-        Button("Copy", action: onCopy)
+        if !item.stub {
+            Button("Copy", action: onCopy)
+        }
         Button(item.isPinned ? "Unpin" : "Pin", action: onPin)
         if item.kind == .image, let name = item.imageFileName {
             Button("Open in Preview") {
@@ -116,6 +139,11 @@ struct HistoryRow: View {
             Button("Open Link") {
                 NSWorkspace.shared.open(url)
             }
+        }
+        if item.secret {
+            Button("Not a Secret…") { onMarkNotSecret?() }
+        } else if item.kind == .text || item.kind == .link, !item.stub {
+            Button("Mark as Secret") { onMarkSecret?() }
         }
         Divider()
         Button("Delete", role: .destructive, action: onDelete)
