@@ -3,7 +3,7 @@
 # On new releases: bump `version`, paste the sha256 printed by the release workflow.
 cask "icopy" do
   version "0.1.0"
-  sha256 "eeb42c93308c4ffe93d9f0a4646597483da9da1dded73a5a12f5209908cc5a9e"
+  sha256 "6b6e9bbb4805327c316533558aeffaeada2e65249b234740b1c41bb89511d200"
 
   url "https://github.com/CodeWithInferno/iCopy/releases/download/v#{version}/iCopy.zip"
   name "iCopy"
