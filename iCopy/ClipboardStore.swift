@@ -17,10 +17,14 @@ final class ClipboardStore: ObservableObject {
     let storage = HistoryStorage()
     let keychain = KeychainStore()
 
+    /// Called when a clip captured right after ⌘⇧C should join the paste queue.
+    var onQueueCapture: ((UUID) -> Void)?
+
     private let watcher = PasteboardWatcher()
     private let ioQueue = DispatchQueue(label: "com.pratham.iCopy.storage", qos: .utility)
     private var pendingSave: DispatchWorkItem?
     private var expirySweep: DispatchSourceTimer?
+    private var queueCaptureDeadline: Date?
     private(set) var lastWriteChangeCount: Int = -1
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "iCopy", category: "store")
 
@@ -427,8 +431,29 @@ final class ClipboardStore: ObservableObject {
         }
         items.insert(item, at: 0)
         record(.deduped, "promoted existing item")
+        consumeQueueCapture(item.id)
         scheduleSave()
         return true
+    }
+
+    // MARK: - Queue capture
+
+    func armQueueCapture() {
+        queueCaptureDeadline = .now.addingTimeInterval(1.2)
+    }
+
+    /// Returns true when an armed capture expired without a copy landing.
+    func disarmQueueCaptureIfPending() -> Bool {
+        guard queueCaptureDeadline != nil else { return false }
+        queueCaptureDeadline = nil
+        return true
+    }
+
+    private func consumeQueueCapture(_ id: UUID) {
+        guard let deadline = queueCaptureDeadline else { return }
+        queueCaptureDeadline = nil
+        guard deadline > .now else { return }
+        onQueueCapture?(id)
     }
 
     /// Direct insert used by the `--test-hooks` demo seeding path.
@@ -448,6 +473,7 @@ final class ClipboardStore: ObservableObject {
         }
         items.insert(item, at: 0)
         record(outcome, itemSummary(item))
+        consumeQueueCapture(item.id)
         enforceLimit()
         scheduleSave()
     }

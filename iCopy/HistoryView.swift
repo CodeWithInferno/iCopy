@@ -6,7 +6,7 @@
 import SwiftUI
 
 enum HistoryFilter: String, CaseIterable, Identifiable {
-    case all, text, links, images, files
+    case all, text, links, images, files, secrets
 
     var id: String { rawValue }
 
@@ -17,16 +17,43 @@ enum HistoryFilter: String, CaseIterable, Identifiable {
         case .links: "Links"
         case .images: "Images"
         case .files: "Files"
+        case .secrets: "Secrets"
         }
     }
 
     func matches(_ item: ClipboardItem) -> Bool {
         switch self {
         case .all: true
-        case .text: item.kind == .text
+        case .text: item.kind == .text && !item.secret
         case .links: item.kind == .link
         case .images: item.kind == .image
         case .files: item.kind == .file
+        case .secrets: item.secret
+        }
+    }
+}
+
+enum TimeFilter: String, CaseIterable, Identifiable {
+    case any, today, week, older
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .any: "Any time"
+        case .today: "Today"
+        case .week: "Past 7 days"
+        case .older: "Older"
+        }
+    }
+
+    func matches(_ item: ClipboardItem, now: Date) -> Bool {
+        let age = now.timeIntervalSince(item.copiedAt)
+        switch self {
+        case .any: return true
+        case .today: return Calendar.current.isDateInToday(item.copiedAt)
+        case .week: return age <= 7 * 86_400
+        case .older: return age > 7 * 86_400
         }
     }
 }
@@ -34,27 +61,37 @@ enum HistoryFilter: String, CaseIterable, Identifiable {
 struct HistoryView: View {
     @ObservedObject var store: ClipboardStore
     @ObservedObject var context: SessionContext
-    let onCopy: (ClipboardItem, PasteForce) -> Void
+    @ObservedObject var queue: PasteQueue
+    let onCopy: (ClipboardItem, PasteForce, Bool) -> Void
+    let onQueue: (ClipboardItem) -> Void
     let onDismiss: () -> Void
     let onOpenSettings: () -> Void
 
     @State private var query = ""
     @State private var filter: HistoryFilter = .all
+    @State private var timeFilter: TimeFilter = .any
+    @State private var sourceFilter: String?
     @State private var selectedID: UUID?
     @State private var scrollTarget: UUID?
     @State private var confirmClear = false
     @FocusState private var searchFocused: Bool
 
-    private var filtered: [ClipboardItem] {
+    private var filtersActive: Bool { timeFilter != .any || sourceFilter != nil }
+
+    private func visible(now: Date) -> [ClipboardItem] {
         store.items.filter { item in
-            // Secret bodies never reach the index, so search only sees their labels.
-            filter.matches(item) && (query.isEmpty || item.text.localizedCaseInsensitiveContains(query))
+            filter.matches(item)
+                && timeFilter.matches(item, now: now)
+                && (sourceFilter == nil || item.sourceBundleID == sourceFilter)
+                && Search.matches(item, query: query)
         }
     }
 
-    private var pinned: [ClipboardItem] { filtered.filter(\.isPinned) }
-    private var recent: [ClipboardItem] { filtered.filter { !$0.isPinned } }
-    private var flat: [ClipboardItem] { pinned + recent }
+    private var flat: [ClipboardItem] {
+        let items = visible(now: .now)
+        return items.filter(\.isPinned) + items.filter { !$0.isPinned }
+    }
+
     private var selectedItem: ClipboardItem? { flat.first { $0.id == selectedID } }
 
     var body: some View {
@@ -67,13 +104,15 @@ struct HistoryView: View {
             }
             footer
         }
-        .frame(width: 384, height: 524)
-        .onAppear {
-            query = ""
-            filter = .all
-            selectedID = flat.first?.id
-            searchFocused = true
-        }
+        .frame(width: 384, height: 520)
+        // The window's NSVisualEffectView supplies the background and the
+        // rounded corners, so nothing here paints an opaque colour.
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(.separator, lineWidth: 0.5)
+        )
+        .onChange(of: context.presentationID) { _, _ in resetForOpen() }
+        .onAppear { resetForOpen() }
         .onChange(of: flat.map(\.id)) { _, ids in
             if selectedID == nil || !ids.contains(where: { $0 == selectedID }) {
                 selectedID = ids.first
@@ -89,71 +128,142 @@ struct HistoryView: View {
         }
         .confirmationDialog("Clear clipboard history?", isPresented: $confirmClear) {
             Button("Clear Unpinned", role: .destructive) { store.clear(keepPinned: true) }
-            Button("Clear Everything", role: .destructive) { store.clear(keepPinned: false) }
+            Button("Clear Everything, Including Pins", role: .destructive) { store.clear(keepPinned: false) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes stored clips, their images, and vaulted secrets from this Mac.")
+            Text("Pinned clips are kept unless you choose to clear everything.")
         }
+    }
+
+    private func resetForOpen() {
+        query = ""
+        filter = .all
+        timeFilter = .any
+        sourceFilter = nil
+        selectedID = flat.first?.id
+        searchFocused = true
     }
 
     // MARK: - Header
 
     private var header: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                TextField("Search your clipboard", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($searchFocused)
-                    .onKeyPress(phases: [.down, .repeat]) { handleKey($0) }
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                    TextField("Search", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .focused($searchFocused)
+                        .onKeyPress(phases: [.down, .repeat]) { handleKey($0) }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .glassEffect(.regular, in: .capsule)
 
-            filterChips
+                filterMenu
+                closeButton
+            }
+
+            chips
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 7)
+        .background(
+            // Drag the panel by its header (§ panel is free-floating).
+            Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
+        )
     }
 
-    private var filterChips: some View {
-        GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 6) {
-                ForEach(HistoryFilter.allCases) { chip in
-                    let isOn = filter == chip
-                    Button {
-                        withAnimation(.snappy(duration: 0.28)) { filter = chip }
-                    } label: {
-                        Text(chip.title)
-                            .font(.system(size: 11, weight: isOn ? .semibold : .medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                    .glassEffect(
-                        isOn ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
-                        in: .capsule
-                    )
+    private var filterMenu: some View {
+        Menu {
+            Picker("Time", selection: $timeFilter) {
+                ForEach(TimeFilter.allCases) { option in
+                    Text(option.title).tag(option)
                 }
-                Spacer(minLength: 0)
             }
+            .pickerStyle(.inline)
+
+            if !sourceApps.isEmpty {
+                Picker("App", selection: $sourceFilter) {
+                    Text("Any app").tag(String?.none)
+                    ForEach(sourceApps, id: \.self) { bundleID in
+                        Text(appName(bundleID)).tag(String?.some(bundleID))
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Image(systemName: filtersActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 28, height: 28)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help("Filter by time or app")
+    }
+
+    private var closeButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 28, height: 28)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help("Close (Esc)")
+    }
+
+    private var sourceApps: [String] {
+        var seen: [String] = []
+        for item in store.items {
+            if let id = item.sourceBundleID, !seen.contains(id) { seen.append(id) }
+        }
+        return Array(seen.prefix(8))
+    }
+
+    private func appName(_ bundleID: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        return FileManager.default.displayName(atPath: url.path)
+    }
+
+    /// A quiet segmented control: text only, with a low-alpha capsule marking the
+    /// active filter. No colour — the accent budget belongs to the selection.
+    private var chips: some View {
+        HStack(spacing: 2) {
+            ForEach(HistoryFilter.allCases) { chip in
+                let isOn = filter == chip
+                Button {
+                    withAnimation(.snappy(duration: 0.24)) { filter = chip }
+                } label: {
+                    Text(chip.title)
+                        .font(.system(size: 11, weight: isOn ? .semibold : .regular))
+                        .foregroundStyle(isOn ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule().fill(isOn ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -162,26 +272,25 @@ struct HistoryView: View {
     private var list: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TimelineView(.periodic(from: .now, by: 30)) { timelineContext in
-                    LazyVStack(spacing: 2) {
+                TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                    let items = visible(now: timeline.date)
+                    let pinned = items.filter(\.isPinned)
+                    let recent = items.filter { !$0.isPinned }
+                    LazyVStack(spacing: 1) {
                         if !pinned.isEmpty {
                             sectionHeader("Pinned")
-                            rows(pinned, now: timelineContext.date)
-                            if !recent.isEmpty {
-                                sectionHeader("Recent")
-                            }
+                            rows(pinned, now: timeline.date)
+                            if !recent.isEmpty { sectionHeader("Recent") }
                         }
-                        rows(recent, now: timelineContext.date)
+                        rows(recent, now: timeline.date)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
                 }
             }
             .scrollIndicators(.automatic)
             .onChange(of: scrollTarget) { _, id in
-                if let id {
-                    proxy.scrollTo(id, anchor: nil)
-                }
+                if let id { proxy.scrollTo(id, anchor: nil) }
             }
         }
     }
@@ -194,9 +303,10 @@ struct HistoryView: View {
                 isSelected: selectedID == item.id,
                 now: now,
                 storage: store.storage,
-                onCopy: { onCopy(item, clickForce()) },
+                onCopy: { onCopy(item, clickForce(), clickKeepsOpen()) },
                 onPin: { store.togglePin(item) },
                 onDelete: { store.delete(item) },
+                onQueue: { onQueue(item) },
                 onMarkSecret: { store.markSecret(item) },
                 onMarkNotSecret: { store.markNotSecret(item) }
             )
@@ -207,7 +317,7 @@ struct HistoryView: View {
         }
     }
 
-    /// ⌘-click forces plain, ⌥-click forces rich (§3.5D).
+    /// ⌘-click forces plain, ⌥-click forces rich, ⇧-click keeps the panel open.
     private func clickForce() -> PasteForce {
         let flags = NSApp.currentEvent?.modifierFlags ?? []
         if flags.contains(.command) { return .plain }
@@ -215,24 +325,28 @@ struct HistoryView: View {
         return .none
     }
 
+    private func clickKeepsOpen() -> Bool {
+        NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+    }
+
     private func sectionHeader(_ title: String) -> some View {
         HStack {
             Text(title.uppercased())
-                .font(.system(size: 10, weight: .semibold))
-                .kerning(0.7)
+                .font(.system(size: 9.5, weight: .semibold))
+                .kerning(0.6)
                 .foregroundStyle(.tertiary)
             Spacer()
         }
         .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 2)
+        .padding(.top, 7)
+        .padding(.bottom, 1)
     }
 
     // MARK: - Empty & footer
 
     private var emptyState: some View {
         VStack {
-            if query.isEmpty, filter == .all {
+            if query.isEmpty, filter == .all, !filtersActive {
                 ContentUnavailableView {
                     Label("No Clips Yet", systemImage: "clipboard")
                 } description: {
@@ -250,20 +364,24 @@ struct HistoryView: View {
             HStack(spacing: 8) {
                 if store.isPaused {
                     Label("Paused", systemImage: "pause.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                } else if queue.isActive {
+                    Label("Queue \(queue.nextNumber)/\(queue.total) · ⌘⌥V", systemImage: "list.number")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(footerHint)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 Button {
                     confirmClear = true
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10.5, weight: .medium))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -273,34 +391,31 @@ struct HistoryView: View {
                     onOpenSettings()
                 } label: {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10.5, weight: .medium))
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .help("Settings")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
     }
 
-    /// Live paste hint: what ⏎ will do, where (§3.5D).
+    /// Live paste hint: what ⏎ will do, and where (§3.5D).
     private var footerHint: String {
         guard let item = selectedItem else {
             let count = store.items.count
             return count == 1 ? "1 clip" : "\(count) clips"
         }
         if item.stub { return "Not stored — copy it again" }
-        if item.secret { return "⏎ Touch ID, then paste" }
-        guard let destName = context.destinationName else {
-            let count = store.items.count
-            return "\(count) clips"
-        }
-        let format = PasteEngine.choose(item: item, destBundleID: context.destinationBundleID, force: .none)
+        if item.secret { return "⏎ unlocks, then pastes" }
+        guard let destName = context.destinationName else { return "⏎ to paste" }
         if item.kind == .text, item.hasRich {
-            return "⏎ \(format.rawValue.capitalized) → \(destName) · ⌘⏎ plain · ⌥⏎ rich"
+            let format = PasteEngine.choose(item: item, destBundleID: context.destinationBundleID, force: .none)
+            return "⏎ \(format.rawValue) → \(destName) · ⌘⏎ plain · ⌥⏎ rich"
         }
-        return "⏎ Paste → \(destName)"
+        return "⏎ → \(destName) · ⇧⏎ keeps open"
     }
 
     // MARK: - Keyboard
@@ -318,13 +433,10 @@ struct HistoryView: View {
             return .handled
         case .return:
             guard press.phase == .down, let item = selectedItem else { return .ignored }
-            if press.modifiers.contains(.command) {
-                onCopy(item, .plain)
-            } else if press.modifiers.contains(.option) {
-                onCopy(item, .rich)
-            } else {
-                onCopy(item, .none)
-            }
+            let force: PasteForce = press.modifiers.contains(.command)
+                ? .plain
+                : press.modifiers.contains(.option) ? .rich : .none
+            onCopy(item, force, press.modifiers.contains(.shift))
             return .handled
         case .delete where press.modifiers.contains(.command):
             guard press.phase == .down, let item = selectedItem else { return .ignored }
@@ -333,6 +445,10 @@ struct HistoryView: View {
         case "p" where press.modifiers.contains(.command):
             guard press.phase == .down, let item = selectedItem else { return .ignored }
             store.togglePin(item)
+            return .handled
+        case "c" where press.modifiers.contains(.command) && press.modifiers.contains(.shift):
+            guard press.phase == .down, let item = selectedItem else { return .ignored }
+            onQueue(item)
             return .handled
         default:
             return .ignored
@@ -351,5 +467,31 @@ struct HistoryView: View {
         let next = min(max(index + delta, 0), items.count - 1)
         selectedID = items[next].id
         scrollTarget = selectedID
+    }
+}
+
+/// Substring first, then a subsequence fallback so "gthb" still finds github.com.
+/// Secret bodies are never in the index, so they can only match their label (§7.3).
+nonisolated enum Search {
+    static func matches(_ item: ClipboardItem, query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return true }
+
+        var haystacks = [item.text.lowercased()]
+        if let host = URL(string: item.text)?.host()?.lowercased() { haystacks.append(host) }
+        if let source = item.sourceBundleID?.lowercased() { haystacks.append(source) }
+
+        if haystacks.contains(where: { $0.contains(needle) }) { return true }
+        return haystacks.contains { isSubsequence(needle, of: $0) }
+    }
+
+    private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
+        guard needle.count >= 3 else { return false }
+        var index = needle.startIndex
+        for character in haystack where character == needle[index] {
+            index = needle.index(after: index)
+            if index == needle.endIndex { return true }
+        }
+        return false
     }
 }

@@ -4,12 +4,14 @@
 //
 
 import AppKit
+import CoreImage
 import CryptoKit
 
 nonisolated enum SettingsKeys {
     static let maxItems = "maxItems"
     static let hotkeyEnabled = "hotkeyEnabled"
     static let autoPaste = "autoPaste"
+    static let panelOrigin = "panelOrigin"                 // [x, y] once the user drags the panel
     static let defaultPasteFormat = "defaultPasteFormat"   // "plain" | "rich"
     static let perAppPasteFormat = "perAppPasteFormat"     // [bundleID: "plain" | "rich"]
     static let forceFormatCounts = "forceFormatCounts"     // [bundleID: consecutive same-direction forces]
@@ -61,18 +63,35 @@ nonisolated func sha256Hex(_ data: Data) -> String {
 @MainActor
 enum AppIconCache {
     private static var cache: [String: NSImage] = [:]
+    /// Rendered at the size the row actually draws, so the icons stay crisp
+    /// instead of turning into resampled mush.
+    static let displaySize = NSSize(width: 12, height: 12)
 
+    /// Source icons are desaturated: a row of full-colour app icons reads as
+    /// confetti, and the colour budget belongs to the selection alone.
     static func icon(forBundleID bundleID: String?) -> NSImage? {
         guard let bundleID else { return nil }
         if let cached = cache[bundleID] {
             return cached.isValid ? cached : nil
         }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+              let tiff = NSWorkspace.shared.icon(forFile: url.path).tiffRepresentation,
+              let source = CIImage(data: tiff),
+              let filter = CIFilter(name: "CIColorControls") else {
             cache[bundleID] = NSImage()
             return nil
         }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        icon.size = NSSize(width: 32, height: 32)
+
+        filter.setValue(source, forKey: kCIInputImageKey)
+        filter.setValue(0.0, forKey: kCIInputSaturationKey)
+        guard let output = filter.outputImage else {
+            cache[bundleID] = NSImage()
+            return nil
+        }
+
+        let icon = NSImage(size: displaySize)
+        icon.addRepresentation(NSCIImageRep(ciImage: output))
+        icon.size = displaySize
         cache[bundleID] = icon
         return icon
     }

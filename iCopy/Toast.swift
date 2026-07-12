@@ -6,14 +6,31 @@
 import AppKit
 import SwiftUI
 
-/// Transient confirmation pill shown under the menu bar icon, so selecting a
-/// clip always gives visible feedback even when iCopy can't paste for you.
+nonisolated enum ToastAnchor {
+    case menuBar
+    /// Beside the pointer — used for queue progress, which happens while the
+    /// user's attention is in another app's form field (§5.5.4).
+    case cursor
+}
+
+/// Transient confirmation pill. Selecting a clip always produces visible
+/// feedback, even when iCopy can't paste for you.
 @MainActor
 enum Toast {
     private static var panel: NSPanel?
     private static var dismissWork: DispatchWorkItem?
+    private static weak var menuBarButton: NSStatusBarButton?
 
-    static func show(_ text: String, systemImage: String = "checkmark.circle.fill", near anchor: NSStatusBarButton?) {
+    static func attach(menuBarButton button: NSStatusBarButton?) {
+        menuBarButton = button
+    }
+
+    static func show(
+        _ text: String,
+        systemImage: String = "checkmark.circle.fill",
+        anchor: ToastAnchor = .menuBar,
+        duration: TimeInterval = 1.9
+    ) {
         dismissWork?.cancel()
         panel?.close()
         panel = nil
@@ -36,40 +53,56 @@ enum Toast {
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = hosting
-
-        let origin: NSPoint
-        if let anchorWindow = anchor?.window {
-            origin = NSPoint(
-                x: anchorWindow.frame.midX - size.width / 2,
-                y: anchorWindow.frame.minY - size.height - 6
-            )
-        } else if let screen = NSScreen.main {
-            origin = NSPoint(
-                x: screen.visibleFrame.midX - size.width / 2,
-                y: screen.visibleFrame.maxY - size.height - 12
-            )
-        } else {
-            origin = .zero
-        }
-        panel.setFrameOrigin(origin)
+        panel.setFrameOrigin(origin(for: size, anchor: anchor))
         panel.alphaValue = 0
         panel.orderFrontRegardless()
 
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
+            context.duration = 0.16
             panel.animator().alphaValue = 1
         }
 
         Self.panel = panel
         let work = DispatchWorkItem { hide() }
         dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.9, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    static func dismiss() {
+        dismissWork?.cancel()
+        hide()
+    }
+
+    private static func origin(for size: NSSize, anchor: ToastAnchor) -> NSPoint {
+        switch anchor {
+        case .menuBar:
+            if let window = menuBarButton?.window {
+                return NSPoint(
+                    x: window.frame.midX - size.width / 2,
+                    y: window.frame.minY - size.height - 6
+                )
+            }
+            let screen = NSScreen.main ?? NSScreen.screens[0]
+            return NSPoint(
+                x: screen.visibleFrame.midX - size.width / 2,
+                y: screen.visibleFrame.maxY - size.height - 12
+            )
+        case .cursor:
+            let point = NSEvent.mouseLocation
+            let screen = PanelPlacement.screen(containing: point)
+            var x = point.x + 14
+            var y = point.y - size.height - 14
+            let frame = screen.visibleFrame
+            x = min(max(x, frame.minX + 8), frame.maxX - size.width - 8)
+            y = min(max(y, frame.minY + 8), frame.maxY - size.height - 8)
+            return NSPoint(x: x, y: y)
+        }
     }
 
     private static func hide() {
         guard let panel else { return }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.3
+            context.duration = 0.28
             panel.animator().alphaValue = 0
         } completionHandler: {
             Task { @MainActor in

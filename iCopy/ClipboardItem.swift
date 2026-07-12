@@ -107,64 +107,42 @@ nonisolated extension ClipboardItem {
     var large: Bool { blobFileName != nil }
 
     var previewText: String {
-        if secret {
-            return "••••••••••••"
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(trimmed.prefix(280))
+        if secret { return "••••••••••" }
+        if kind == .link { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return PreviewText.normalize(text)
     }
 
-    var detailText: String {
-        if secret {
-            return text
-        }
+    /// Trailing metadata after the timestamp — omitted entirely when it would
+    /// only restate what the preview already shows.
+    var detailText: String? {
+        if secret { return text }
         if stub {
-            let size = byteCount.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "?"
-            return "\(size) — too large, not stored"
+            let size = byteCount.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "large"
+            return "\(size) — too large to store"
         }
         switch kind {
         case .text:
-            if let bytes = byteCount, large {
-                return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-            }
-            let count = text.count
-            return count == 1 ? "1 character" : "\(count.formatted()) characters"
+            return PreviewText.sizeLabel(bytes: byteCount)
         case .link:
-            return URL(string: text)?.host() ?? "Link"
+            // The URL is already the preview — repeating its host is noise.
+            return nil
         case .image:
-            var parts: [String] = []
-            if let w = pixelWidth, let h = pixelHeight {
-                parts.append("\(w) × \(h)")
-            }
-            if let bytes = byteCount {
-                parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
-            }
-            return parts.isEmpty ? "Image" : parts.joined(separator: " · ")
+            if let w = pixelWidth, let h = pixelHeight { return "\(w) × \(h)" }
+            return "Image"
         case .file:
             let count = fileURLs?.count ?? 0
-            return count <= 1 ? "File" : "\(count) files"
+            return count <= 1 ? nil : "\(count) files"
         }
     }
 
     var iconName: String {
-        if secret { return "lock.fill" }
+        if secret { return "lock" }
         if stub { return "exclamationmark.triangle" }
         switch kind {
-        case .text: return "text.alignleft"
+        case .text: return codeLike ? "chevron.left.forwardslash.chevron.right" : "text.alignleft"
         case .link: return "link"
         case .image: return "photo"
         case .file: return "doc"
-        }
-    }
-
-    var tint: Color {
-        if secret { return .red }
-        if stub { return .orange }
-        switch kind {
-        case .text: return .secondary
-        case .link: return .blue
-        case .image: return .purple
-        case .file: return .orange
         }
     }
 }
