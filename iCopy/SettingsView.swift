@@ -9,7 +9,7 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage(SettingsKeys.hotkeyEnabled) private var hotkeyEnabled = true
     @AppStorage(SettingsKeys.maxItems) private var maxItems = 200
-    @AppStorage(SettingsKeys.autoPaste) private var autoPaste = false
+    @AppStorage(SettingsKeys.autoPaste) private var autoPaste = true
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var axTrusted = AXIsProcessTrusted()
@@ -42,6 +42,9 @@ struct SettingsView: View {
                 Toggle(isOn: $autoPaste) {
                     Text("Paste into the frontmost app")
                     Text("After you pick a clip, iCopy presses ⌘V for you. Needs Accessibility access.")
+                }
+                .onChange(of: autoPaste) { _, on in
+                    if on, !axTrusted { openAccessibilityPane() }
                 }
 
                 if autoPaste, !axTrusted {

@@ -24,6 +24,15 @@ extension AppDelegate {
             }
         }
 
+        // Exercises the exact row-click path, including activation + synthetic ⌘V.
+        center.addObserver(forName: .init(prefix + "paste"), object: nil, queue: .main) { [weak self] note in
+            DispatchQueue.main.async {
+                guard let self, let index = Int(note.object as? String ?? ""),
+                      self.store.items.indices.contains(index) else { return }
+                self.copyAndDismiss(self.store.items[index])
+            }
+        }
+
         center.addObserver(forName: .init(prefix + "pin"), object: nil, queue: .main) { [weak self] note in
             DispatchQueue.main.async {
                 guard let self, let index = Int(note.object as? String ?? ""),
@@ -85,6 +94,12 @@ extension AppDelegate {
             let hasImageFile: Bool
             let source: String?
         }
+        struct State: Encodable {
+            let axTrusted: Bool
+            let autoPaste: Bool
+            let hotkeyRegistered: Bool
+            let items: [Row]
+        }
         let rows = store.items.map {
             Row(
                 kind: $0.kind.rawValue,
@@ -94,8 +109,14 @@ extension AppDelegate {
                 source: $0.sourceBundleID
             )
         }
+        let state = State(
+            axTrusted: AXIsProcessTrusted(),
+            autoPaste: UserDefaults.standard.bool(forKey: SettingsKeys.autoPaste),
+            hotkeyRegistered: HotKeyCenter.shared.isRegistered,
+            items: rows
+        )
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("icopy-state.json")
-        if let data = try? JSONEncoder().encode(rows) {
+        if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: url, options: .atomic)
         }
     }

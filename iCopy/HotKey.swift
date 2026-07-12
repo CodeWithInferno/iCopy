@@ -16,6 +16,8 @@ final class HotKeyCenter {
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
 
+    var isRegistered: Bool { hotKeyRef != nil }
+
     private init() {}
 
     func setEnabled(_ enabled: Bool) {

@@ -5,6 +5,7 @@
 
 import AppKit
 import SwiftUI
+import os.log
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -14,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popover: NSPopover!
     private var settingsWindow: NSWindow?
     private var previousApp: NSRunningApplication?
+    private var promptedForAccessibility = false
+    private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "iCopy", category: "app")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: SettingsKeys.defaults)
@@ -42,10 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         HotKeyCenter.shared.onHotKey = { [weak self] in
+            self?.log.info("hotkey ⌘⇧V fired")
             self?.togglePopover()
         }
         if UserDefaults.standard.bool(forKey: SettingsKeys.hotkeyEnabled) {
             HotKeyCenter.shared.register()
+            log.info("hotkey registered=\(HotKeyCenter.shared.isRegistered)")
         }
 
         if CommandLine.arguments.contains("--test-hooks") {
@@ -156,18 +161,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.performClose(nil)
     }
 
-    private func copyAndDismiss(_ item: ClipboardItem) {
+    func copyAndDismiss(_ item: ClipboardItem) {
         store.copyToPasteboard(item)
         closePopover()
 
-        let shouldPaste = UserDefaults.standard.bool(forKey: SettingsKeys.autoPaste)
+        let wantsPaste = UserDefaults.standard.bool(forKey: SettingsKeys.autoPaste)
+        let trusted = AXIsProcessTrusted()
         let target = previousApp
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+        log.info("select: kind=\(item.kind.rawValue, privacy: .public) paste=\(wantsPaste) axTrusted=\(trusted) target=\(target?.bundleIdentifier ?? "none", privacy: .public)")
+
+        guard wantsPaste else {
+            Toast.show("Copied — press ⌘V to paste", near: statusItem.button)
+            return
+        }
+        guard trusted else {
+            Toast.show("Copied — press ⌘V to paste", near: statusItem.button)
+            requestAccessibility()
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [log] in
             target?.activate()
-            if shouldPaste, AXIsProcessTrusted() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    Self.postCommandV()
-                }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                Self.postCommandV()
+                log.info("synthesized ⌘V into \(target?.bundleIdentifier ?? "frontmost", privacy: .public)")
+            }
+        }
+    }
+
+    /// One system prompt per session; the alert offers the System Settings pane,
+    /// and we deep-link there as well so the checkbox is one click away.
+    private func requestAccessibility() {
+        guard !promptedForAccessibility else { return }
+        promptedForAccessibility = true
+        log.info("requesting Accessibility for paste")
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        AXIsProcessTrustedWithOptions(options)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
             }
         }
     }

@@ -14,7 +14,7 @@ nonisolated enum SettingsKeys {
     static let defaults: [String: Any] = [
         maxItems: 200,
         hotkeyEnabled: true,
-        autoPaste: false,
+        autoPaste: true,
     ]
 }
 
