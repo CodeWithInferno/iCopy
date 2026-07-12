@@ -51,6 +51,20 @@ extension AppDelegate {
         center.addObserver(forName: .init(prefix + "dump"), object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.async { self?.dumpState() }
         }
+
+        center.addObserver(forName: .init(prefix + "search"), object: nil, queue: .main) { note in
+            let text = note.object as? String ?? ""
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .iCopyTestSetQuery, object: text)
+            }
+        }
+
+        center.addObserver(forName: .init(prefix + "select"), object: nil, queue: .main) { note in
+            let delta = Int(note.object as? String ?? "1") ?? 1
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .iCopyTestMoveSelection, object: delta)
+            }
+        }
     }
 
     private func dumpState() {

@@ -76,6 +76,14 @@ struct HistoryView: View {
                 selectedID = ids.first
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .iCopyTestSetQuery)) { note in
+            guard CommandLine.arguments.contains("--test-hooks") else { return }
+            withAnimation(.snappy(duration: 0.2)) { query = note.object as? String ?? "" }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .iCopyTestMoveSelection)) { note in
+            guard CommandLine.arguments.contains("--test-hooks") else { return }
+            withAnimation(.snappy(duration: 0.2)) { moveSelection(note.object as? Int ?? 1) }
+        }
         .confirmationDialog("Clear clipboard history?", isPresented: $confirmClear) {
             Button("Clear Unpinned", role: .destructive) { store.clear(keepPinned: true) }
             Button("Clear Everything", role: .destructive) { store.clear(keepPinned: false) }

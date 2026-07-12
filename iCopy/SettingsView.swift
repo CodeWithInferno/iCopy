@@ -96,4 +96,6 @@ struct SettingsView: View {
 
 extension Notification.Name {
     static let iCopyLimitChanged = Notification.Name("com.pratham.iCopy.limitChanged")
+    static let iCopyTestSetQuery = Notification.Name("com.pratham.iCopy.test.setQuery")
+    static let iCopyTestMoveSelection = Notification.Name("com.pratham.iCopy.test.moveSelection")
 }
