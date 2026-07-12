@@ -1,0 +1,41 @@
+# Release stub: builds and attaches an app zip when a v* tag is pushed.
+# TODO before first public release: Developer ID signing + notarization
+# (xcrun notarytool), then update the Homebrew cask sha256 in Casks/icopy.rb.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+
+      - name: Build
+        run: |
+          xcodebuild -project iCopy.xcodeproj \
+            -scheme iCopy \
+            -configuration Release \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package
+        run: |
+          ditto -c -k --keepParent DerivedData/Build/Products/Release/iCopy.app iCopy.zip
+          shasum -a 256 iCopy.zip
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: iCopy.zip
+          generate_release_notes: true
+          draft: true

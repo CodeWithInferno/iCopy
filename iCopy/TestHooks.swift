@@ -65,6 +65,16 @@ extension AppDelegate {
                 NotificationCenter.default.post(name: .iCopyTestMoveSelection, object: delta)
             }
         }
+
+        center.addObserver(forName: .init(prefix + "appearance"), object: nil, queue: .main) { note in
+            DispatchQueue.main.async {
+                switch note.object as? String {
+                case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+                case "light": NSApp.appearance = NSAppearance(named: .aqua)
+                default: NSApp.appearance = nil
+                }
+            }
+        }
     }
 
     private func dumpState() {

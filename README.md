@@ -1,5 +1,6 @@
+<!-- hero banner (assets/hero.png) is dropped in by the release pipeline -->
 <p align="center">
-  <img src="docs/hero.png" alt="iCopy — clipboard history in a Liquid Glass popover" width="720">
+  <img src="assets/hero.png" alt="iCopy" width="820">
 </p>
 
 <h1 align="center">iCopy</h1>
@@ -9,35 +10,54 @@
   Native, tiny, and completely private.
 </p>
 
+<!-- update the badge repo path if this repo lives elsewhere -->
 <p align="center">
+  <a href="https://github.com/CodeWithInferno/iCopy/actions/workflows/ci.yml"><img src="https://github.com/CodeWithInferno/iCopy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/CodeWithInferno/iCopy/releases"><img src="https://img.shields.io/github/v/release/CodeWithInferno/iCopy?include_prereleases&label=release" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-26%2B-blue" alt="macOS 26+">
-  <img src="https://img.shields.io/badge/Swift-SwiftUI%20%2B%20AppKit-orange" alt="Swift">
   <img src="https://img.shields.io/badge/dependencies-zero-brightgreen" alt="Zero dependencies">
-  <img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="MIT">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="MIT"></a>
 </p>
 
 ---
 
-Copy anything, anywhere. Press **⌘⇧V** and it's all there — searchable, pinnable, and rendered in Apple's Liquid Glass design language on macOS Tahoe.
+Copy anything, anywhere. Press **⌘⇧V** and it's all there — searchable, pinnable, rendered in Apple's Liquid Glass design language on macOS Tahoe.
 
 <p align="center">
-  <img src="docs/demo.gif" alt="iCopy demo" width="480">
+  <img src="assets/demo.gif" alt="iCopy demo — live capture, search, keyboard navigation" width="520">
 </p>
 
 ## Features
 
-- **Everything you copy, kept** — text, links, images, and files, with a thumbnail or preview for each
-- **⌘⇧V from any app** — global hotkey via Carbon, so it needs *no* Accessibility permission
-- **Search & filter** — type to search, or flick between All / Text / Links / Images / Files chips
-- **Pinning** — keep the things you paste every day; pinned clips survive history limits and "clear"
-- **Source app attribution** — every clip remembers which app it came from
-- **Keyboard-first** — ↑↓ to navigate, ⏎ to copy, ⌘P to pin, ⌘⌫ to delete, Esc to dismiss
-- **Paste-on-select** *(optional)* — iCopy can press ⌘V into the app you came from
-- **Launch at login**, pause capturing, configurable history limit (50–500 clips)
+| | |
+| --- | --- |
+| 📋 **Keeps everything** | Text, links, images, and files — with thumbnails and previews |
+| ⌨️ **⌘⇧V anywhere** | Global hotkey via Carbon, so it needs **no** Accessibility permission |
+| 🔍 **Search & filters** | Type to search, or flick between All · Text · Links · Images · Files |
+| 📌 **Pinning** | Pinned clips survive history limits and "clear" |
+| 🏷 **Source attribution** | Every clip remembers the app it came from |
+| ⚡️ **Keyboard-first** | ↑↓ navigate · ⏎ copy · ⌘P pin · ⌘⌫ delete · Esc dismiss |
+| 🪄 **Paste-on-select** *(optional)* | iCopy presses ⌘V into the app you came from |
+| 🔒 **Private by design** | 100% local, sandboxed, skips password-manager content |
+| 🚀 **Weightless** | 0% idle CPU, ~16 MB footprint, zero leaks — measured, see below |
+
+## Screenshots
+
+| Light | Dark |
+| --- | --- |
+| ![iCopy in light mode](assets/screenshot-light.png) | ![iCopy in dark mode](assets/screenshot-dark.png) |
 
 ## Install
 
-Requires **macOS 26 (Tahoe)** and Xcode 26 to build:
+**Homebrew** *(after the first tagged release)*:
+
+```bash
+brew install --cask icopy   # cask definition lives in Casks/icopy.rb
+```
+
+**Download**: grab `iCopy.zip` from [Releases](../../releases) and drop `iCopy.app` into `/Applications`.
+
+**Build from source** — requires macOS 26 (Tahoe) and Xcode 26:
 
 ```bash
 git clone <this-repo>
@@ -45,7 +65,7 @@ cd iCopy
 xcodebuild -project iCopy.xcodeproj -scheme iCopy -configuration Release build
 ```
 
-Or open `iCopy.xcodeproj` in Xcode and hit **⌘R**. iCopy lives in your menu bar — there's no Dock icon.
+iCopy lives in your menu bar — there's no Dock icon. Enable *Launch at login* in Settings.
 
 ## Shortcuts
 
@@ -85,7 +105,7 @@ Measured on an Apple Silicon Mac running macOS 26.2, Release build:
 
 How it stays that way:
 
-- The pasteboard has no change notification API, so iCopy polls `changeCount` — a single integer compare — on a `DispatchSourceTimer` with 150 ms leeway so the kernel can coalesce wakeups
+- The pasteboard has no change-notification API, so iCopy polls `changeCount` — a single integer compare — on a `DispatchSourceTimer` with 150 ms leeway so the kernel can coalesce wakeups
 - Images are stored on disk as PNG; the UI only ever decodes an ImageIO-downsampled thumbnail (≤512 px), cached in an `NSCache`
 - History is a JSON index written atomically with a debounce, off the main thread
 - Rows are `LazyVStack`-rendered; thumbnails load asynchronously
@@ -118,7 +138,7 @@ Duplicate detection hashes content with SHA-256, so re-copying something old jus
 
 ## Contributing
 
-Issues and PRs are welcome. Keep it lean: the whole app is ~1,500 lines with zero dependencies, and we'd like it to stay that way.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Keep it lean: the whole app is ~1,500 lines with zero dependencies, and we'd like it to stay that way.
 
 ## License
 
