@@ -1,6 +1,5 @@
-<!-- hero banner (assets/hero.png) is dropped in by the release pipeline -->
 <p align="center">
-  <img src="assets/hero.png" alt="iCopy" width="820">
+  <img src="assets/hero-final.png" alt="iCopy — every copy, one shortcut away" width="820">
 </p>
 
 <h1 align="center">iCopy</h1>
@@ -19,13 +18,25 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="MIT"></a>
 </p>
 
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#design">Design</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
 ---
 
 Copy anything, anywhere. Press **⌘⇧V** and it's all there — searchable, pinnable, rendered in Apple's Liquid Glass design language on macOS Tahoe.
 
+<!-- demo GIF: captured from the running app; lands with the next push
 <p align="center">
   <img src="assets/demo.gif" alt="iCopy demo — live capture, search, keyboard navigation" width="520">
 </p>
+-->
+
 
 ## Features
 
@@ -41,11 +52,13 @@ Copy anything, anywhere. Press **⌘⇧V** and it's all there — searchable, pi
 | 🔒 **Private by design** | 100% local, sandboxed, skips password-manager content |
 | 🚀 **Weightless** | 0% idle CPU, ~16 MB footprint, zero leaks — measured, see below |
 
+<!-- real light/dark captures of the running app; land with the next push
 ## Screenshots
 
 | Light | Dark |
 | --- | --- |
 | ![iCopy in light mode](assets/screenshot-light.png) | ![iCopy in dark mode](assets/screenshot-dark.png) |
+-->
 
 ## Install
 
