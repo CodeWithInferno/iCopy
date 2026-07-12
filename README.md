@@ -2,6 +2,13 @@
   <img src="assets/hero.png" alt="iCopy — every copy, one shortcut away" width="820">
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo.png" alt="写 — the iCopy mark" width="88">
+  </picture>
+</p>
+
 <h1 align="center">iCopy</h1>
 
 <p align="center">
@@ -104,6 +111,8 @@ iCopy is a small showcase of the [Liquid Glass](https://developer.apple.com/docu
 - Motion uses SwiftUI spring animations (`.snappy`) throughout
 
 No fake blurs, no screenshots of glass — it's the real API, which also means it adapts automatically to light/dark, accent color, and Reduce Transparency.
+
+The mark is **写** — *to copy, to transcribe* — hand-brushed. The app icon sets it on a plain paper tile so it reads in both light and dark Docks; `Tools/make-brand.swift` derives the icon, the dark-mode logo, and the social preview from the same ink.
 
 ## Performance
 
