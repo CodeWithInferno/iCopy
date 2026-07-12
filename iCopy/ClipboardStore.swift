@@ -180,17 +180,24 @@ final class ClipboardStore: ObservableObject {
         case .link:
             pasteboard.setString(item.text, forType: .string)
         case .image:
+            // Write concrete data (not lazy object promises) so a paste still
+            // succeeds even if iCopy quits before the target app asks for it.
             if let name = item.imageFileName, let data = storage.imageData(named: name) {
-                if let image = NSImage(data: data) {
-                    pasteboard.writeObjects([image])
-                } else {
-                    pasteboard.setData(data, forType: .png)
+                pasteboard.setData(data, forType: .png)
+                if let tiff = NSBitmapImageRep(data: data)?.tiffRepresentation {
+                    pasteboard.setData(tiff, forType: .tiff)
                 }
             }
         case .file:
-            let urls = (item.fileURLs ?? []).map { URL(fileURLWithPath: $0) as NSURL }
+            let urls = (item.fileURLs ?? []).map { URL(fileURLWithPath: $0) }
             if !urls.isEmpty {
-                pasteboard.writeObjects(urls)
+                let pasteboardItems = urls.map { url -> NSPasteboardItem in
+                    let pasteboardItem = NSPasteboardItem()
+                    pasteboardItem.setString(url.absoluteString, forType: .fileURL)
+                    pasteboardItem.setString(url.path, forType: .string)
+                    return pasteboardItem
+                }
+                pasteboard.writeObjects(pasteboardItems)
             } else {
                 pasteboard.setString(item.text, forType: .string)
             }
