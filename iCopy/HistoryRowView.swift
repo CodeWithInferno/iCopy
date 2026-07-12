@@ -14,6 +14,7 @@ struct HistoryRow: View {
     let onPin: () -> Void
     let onDelete: () -> Void
     var onQueue: (() -> Void)?
+    var onQuickLook: (() -> Void)?
     var onMarkSecret: (() -> Void)?
     var onMarkNotSecret: (() -> Void)?
 
@@ -133,6 +134,9 @@ struct HistoryRow: View {
     private var contextItems: some View {
         if !item.stub {
             Button("Paste", action: onCopy)
+            if let onQuickLook {
+                Button("Quick Look", action: onQuickLook)
+            }
             if let onQueue {
                 Button("Add to Queue", action: onQueue)
             }

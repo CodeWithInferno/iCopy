@@ -592,6 +592,23 @@ final class ClipboardStore: ObservableObject {
         return true
     }
 
+    /// Full body for the preview panel — blob-backed clips are read off the main
+    /// thread and capped, so a 25 MB clip can't stall the UI.
+    func fullText(for item: ClipboardItem) async -> (text: String, truncatedFrom: Int?) {
+        guard !item.secret, !item.stub else { return ("", nil) }
+        guard let blobName = item.blobFileName else { return (item.text, nil) }
+
+        let storage = storage
+        return await Task.detached(priority: .userInitiated) {
+            guard let data = storage.blobData(named: blobName) else { return ("", nil) }
+            guard data.count > Limits.previewDisplayBytes else {
+                return (String(decoding: data, as: UTF8.self), nil)
+            }
+            let capped = data.prefix(Limits.previewDisplayBytes)
+            return (String(decoding: capped, as: UTF8.self), data.count)
+        }.value
+    }
+
     // MARK: - Pin / delete / clear / pause
 
     func togglePin(_ item: ClipboardItem) {

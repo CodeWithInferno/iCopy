@@ -64,6 +64,8 @@ struct HistoryView: View {
     @ObservedObject var queue: PasteQueue
     let onCopy: (ClipboardItem, PasteForce, Bool) -> Void
     let onQueue: (ClipboardItem) -> Void
+    let onPreview: (ClipboardItem?) -> Void
+    let onSelectionChange: (ClipboardItem?) -> Void
     let onDismiss: () -> Void
     let onOpenSettings: () -> Void
 
@@ -117,6 +119,9 @@ struct HistoryView: View {
             if selectedID == nil || !ids.contains(where: { $0 == selectedID }) {
                 selectedID = ids.first
             }
+        }
+        .onChange(of: selectedID) { _, _ in
+            onSelectionChange(selectedItem)
         }
         .onReceive(NotificationCenter.default.publisher(for: .iCopyTestSetQuery)) { note in
             guard CommandLine.arguments.contains("--test-hooks") else { return }
@@ -307,6 +312,10 @@ struct HistoryView: View {
                 onPin: { store.togglePin(item) },
                 onDelete: { store.delete(item) },
                 onQueue: { onQueue(item) },
+                onQuickLook: {
+                    selectedID = item.id
+                    onPreview(item)
+                },
                 onMarkSecret: { store.markSecret(item) },
                 onMarkNotSecret: { store.markNotSecret(item) }
             )
@@ -408,14 +417,15 @@ struct HistoryView: View {
             let count = store.items.count
             return count == 1 ? "1 clip" : "\(count) clips"
         }
+        if context.isPreviewOpen { return "Space or Esc closes preview · ↑↓ browses" }
         if item.stub { return "Not stored — copy it again" }
         if item.secret { return "⏎ unlocks, then pastes" }
-        guard let destName = context.destinationName else { return "⏎ to paste" }
+        guard let destName = context.destinationName else { return "⏎ to paste · Space to preview" }
         if item.kind == .text, item.hasRich {
             let format = PasteEngine.choose(item: item, destBundleID: context.destinationBundleID, force: .none)
             return "⏎ \(format.rawValue) → \(destName) · ⌘⏎ plain · ⌥⏎ rich"
         }
-        return "⏎ → \(destName) · ⇧⏎ keeps open"
+        return "⏎ → \(destName) · Space previews"
     }
 
     // MARK: - Keyboard
@@ -428,8 +438,20 @@ struct HistoryView: View {
         case .upArrow:
             moveSelection(-1)
             return .handled
+        case .space where query.isEmpty:
+            // Space previews the selection — but only when you aren't typing a
+            // search, where a space is just a space.
+            guard press.phase == .down else { return .handled }
+            onPreview(selectedItem)
+            return .handled
         case .escape:
-            if press.phase == .down { onDismiss() }
+            guard press.phase == .down else { return .handled }
+            // Esc closes the preview first, the panel second — and always wins.
+            if context.isPreviewOpen {
+                onPreview(nil)
+            } else {
+                onDismiss()
+            }
             return .handled
         case .return:
             guard press.phase == .down, let item = selectedItem else { return .ignored }

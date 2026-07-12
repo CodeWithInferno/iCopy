@@ -135,6 +135,11 @@ nonisolated extension ClipboardItem {
         }
     }
 
+    var pixelSize: (width: Int, height: Int)? {
+        guard let pixelWidth, let pixelHeight else { return nil }
+        return (pixelWidth, pixelHeight)
+    }
+
     var iconName: String {
         if secret { return "lock" }
         if stub { return "exclamationmark.triangle" }

@@ -16,6 +16,8 @@ final class SessionContext: ObservableObject {
     @Published var destinationName: String?
     /// Bumped on every open so the reused panel resets its view state.
     @Published var presentationID = 0
+    /// Esc closes the Quick Look panel first, the history panel second.
+    @Published var isPreviewOpen = false
 }
 
 @MainActor
@@ -26,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var statusItem: NSStatusItem!
     private var panel: HistoryPanel!
+    private var previewPanel: PreviewPanel!
+    private var previewModel: PreviewModel!
+    private var previewLoad: Task<Void, Never>?
     private var settingsWindow: NSWindow?
     private var previousApp: NSRunningApplication?
     private var promptedForAccessibility = false
@@ -49,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         buildStatusItem()
+        // The preview panel first: building the history panel lays out its
+        // SwiftUI content, which immediately reports its initial selection.
+        buildPreviewPanel()
         buildPanel()
 
         HotKeyCenter.shared.onAction = { [weak self] action in
@@ -115,6 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             onQueue: { [weak self] item in
                 self?.queueFromPanel(item)
+            },
+            onPreview: { [weak self] item in
+                self?.togglePreview(for: item)
+            },
+            onSelectionChange: { [weak self] item in
+                self?.previewSelectionChanged(to: item)
             },
             onDismiss: { [weak self] in self?.closePanel() },
             onOpenSettings: { [weak self] in self?.openSettings() }
@@ -309,7 +323,146 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func closePanel() {
         guard panel.isVisible else { return }
+        closePreview()
         panel.orderOut(nil)
+    }
+
+    var isPreviewVisible: Bool { previewPanel?.isVisible ?? false }
+    var previewContentView: NSView? { previewPanel?.contentView }
+    var previewedItemDescription: String? {
+        guard isPreviewVisible, let item = previewModel.item else { return nil }
+        return "\(item.kind.rawValue):\(item.previewText.prefix(40))"
+    }
+
+    // MARK: - Quick Look (§6.3: Space previews, Esc always wins)
+
+    private func buildPreviewPanel() {
+        previewModel = PreviewModel(storage: store.storage)
+
+        previewPanel = PreviewPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        previewPanel.isFloatingPanel = true
+        previewPanel.level = .floating
+        previewPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        previewPanel.backgroundColor = .clear
+        previewPanel.isOpaque = false
+        previewPanel.hasShadow = true
+        previewPanel.hidesOnDeactivate = false
+        previewPanel.animationBehavior = .utilityWindow
+
+        let effect = NSVisualEffectView()
+        effect.material = .popover
+        effect.blendingMode = .behindWindow
+        effect.state = .followsWindowActiveState
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 14
+        effect.layer?.cornerCurve = .continuous
+        effect.layer?.masksToBounds = true
+
+        let hosting = NSHostingView(rootView: ClipPreviewView(model: previewModel))
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: effect.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+        ])
+        previewPanel.contentView = effect
+        effect.layoutSubtreeIfNeeded()
+    }
+
+    func togglePreview(for item: ClipboardItem?) {
+        if previewPanel.isVisible {
+            closePreview()
+        } else if let item {
+            showPreview(item)
+        }
+    }
+
+    private func showPreview(_ item: ClipboardItem) {
+        let start = CACurrentMediaTime()
+        loadPreview(item)
+
+        // Sits beside the history panel, clamped to the same screen.
+        let panelFrame = panel.frame
+        let screen = PanelPlacement.screen(containing: NSPoint(x: panelFrame.midX, y: panelFrame.midY))
+        let size = previewPanel.frame.size
+        var x = panelFrame.maxX + 10
+        if x + size.width > screen.visibleFrame.maxX - 8 {
+            x = panelFrame.minX - size.width - 10
+        }
+        x = max(x, screen.visibleFrame.minX + 8)
+        let y = min(
+            max(panelFrame.midY - size.height / 2, screen.visibleFrame.minY + 8),
+            screen.visibleFrame.maxY - size.height - 8
+        )
+        previewPanel.setFrameOrigin(NSPoint(x: x, y: y))
+        previewPanel.orderFront(nil)
+        sessionContext.isPreviewOpen = true
+        // The history panel keeps focus, so ↑↓ / Space / Esc keep working.
+        panel.makeKeyAndOrderFront(nil)
+
+        DispatchQueue.main.async { [log] in
+            let elapsed = (CACurrentMediaTime() - start) * 1000
+            log.info("preview open: \(elapsed, format: .fixed(precision: 1))ms")
+            TestHooksBridge.record(previewLatencyMS: elapsed)
+        }
+    }
+
+    func closePreview() {
+        previewLoad?.cancel()
+        previewPanel?.orderOut(nil)
+        previewModel?.revealedSecret = nil
+        sessionContext.isPreviewOpen = false
+    }
+
+    /// Arrow keys move the list; the open preview follows, exactly like Finder.
+    private func previewSelectionChanged(to item: ClipboardItem?) {
+        guard let previewPanel, previewPanel.isVisible else { return }
+        guard let item else {
+            closePreview()
+            return
+        }
+        loadPreview(item)
+    }
+
+    private func loadPreview(_ item: ClipboardItem) {
+        guard let previewModel else { return }
+        previewLoad?.cancel()
+        previewModel.item = item
+        previewModel.revealedSecret = nil
+        previewModel.truncatedFrom = nil
+
+        guard !item.secret, !item.stub, item.kind == .text || item.kind == .link else {
+            previewModel.rendered = RenderedText(value: NSAttributedString())
+            previewModel.isLoading = false
+            return
+        }
+
+        // Show something instantly — a short, unhighlighted slice — then swap in
+        // the full, highlighted text once it's built off the main thread. Doing
+        // that work up front is what pushed the open past its 100 ms budget.
+        let head = String(item.text.prefix(2_000))
+        previewModel.rendered = RenderedText(value: SyntaxHighlighter.attributed(head, isCode: false))
+        previewModel.isLoading = true
+
+        previewLoad = Task { [weak self] in
+            guard let self else { return }
+            let loaded = await self.store.fullText(for: item)
+            let isCode = item.codeLike
+            let rendered = await Task.detached(priority: .userInitiated) {
+                RenderedText(value: SyntaxHighlighter.attributed(loaded.text, isCode: isCode))
+            }.value
+            guard !Task.isCancelled, self.previewModel.item?.id == item.id else { return }
+            self.previewModel.rendered = rendered
+            self.previewModel.truncatedFrom = loaded.truncatedFrom
+            self.previewModel.isLoading = false
+        }
     }
 
     // MARK: - Panel position memory
@@ -612,9 +765,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 enum TestHooksBridge {
     static var enabled = CommandLine.arguments.contains("--test-hooks")
     static var lastOpenLatencyMS: Double = 0
+    static var lastPreviewLatencyMS: Double = 0
 
     static func record(openLatencyMS: Double) {
         guard enabled else { return }
         lastOpenLatencyMS = openLatencyMS
+    }
+
+    static func record(previewLatencyMS: Double) {
+        guard enabled else { return }
+        lastPreviewLatencyMS = previewLatencyMS
     }
 }

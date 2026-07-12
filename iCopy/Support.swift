@@ -39,6 +39,9 @@ nonisolated enum Limits {
     static let blobTextBytes = 26_214_400
     /// Preview kept in the index for blob/stub items.
     static let previewBytes = 1_024
+    /// Ceiling on what the Quick Look panel renders. A preview is for reading, not
+    /// for holding the whole clip — and every byte here is main-thread text layout.
+    static let previewDisplayBytes = 64_000
     static let maxRTFBytes = 2_000_000
     static let maxHTMLBytes = 2_000_000
     static let thumbnailMaxPixels: CGFloat = 512

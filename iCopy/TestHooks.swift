@@ -161,6 +161,22 @@ extension AppDelegate {
             self?.suppressAutoClose = object != "off"
         }
 
+        // MARK: Quick Look
+
+        observe("preview") { [weak self] object in
+            guard let self else { return }
+            if object.isEmpty {
+                self.togglePreview(for: nil)
+                return
+            }
+            guard let index = Int(object), self.store.items.indices.contains(index) else { return }
+            self.togglePreview(for: self.store.items[index])
+        }
+
+        observe("preview-snapshot") { [weak self] object in
+            self?.snapshotPreview(named: object.isEmpty ? "preview" : object)
+        }
+
         // MARK: Diagnostics
 
         /// Renders the panel's own view hierarchy to a PNG. This is our own
@@ -170,8 +186,17 @@ extension AppDelegate {
         }
     }
 
+    private func snapshotPreview(named name: String) {
+        guard let view = previewContentView else { return }
+        snapshot(view: view, named: name)
+    }
+
     private func snapshotPanel(named name: String) {
         guard let view = panelContentView else { return }
+        snapshot(view: view, named: name)
+    }
+
+    private func snapshot(view: NSView, named name: String) {
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -229,7 +254,10 @@ extension AppDelegate {
             let autoPaste: Bool
             let hotkeyRegistered: Bool
             let panelVisible: Bool
+            let previewVisible: Bool
+            let previewItem: String?
             let openLatencyMS: Double
+            let previewLatencyMS: Double
             let queueTotal: Int
             let queueNext: Int
             let perAppFormats: [String: String]
@@ -261,7 +289,10 @@ extension AppDelegate {
             autoPaste: UserDefaults.standard.bool(forKey: SettingsKeys.autoPaste),
             hotkeyRegistered: HotKeyCenter.shared.isRegistered,
             panelVisible: isPanelVisible,
+            previewVisible: isPreviewVisible,
+            previewItem: previewedItemDescription,
             openLatencyMS: TestHooksBridge.lastOpenLatencyMS,
+            previewLatencyMS: TestHooksBridge.lastPreviewLatencyMS,
             queueTotal: queue.total,
             queueNext: queue.nextNumber,
             perAppFormats: (UserDefaults.standard.dictionary(forKey: SettingsKeys.perAppPasteFormat) as? [String: String]) ?? [:],
